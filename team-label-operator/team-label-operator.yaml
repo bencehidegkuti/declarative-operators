@@ -1,0 +1,58 @@
+apiVersion: dcontroller.io/v1alpha1
+kind: Operator
+metadata:
+  name: team-label-operator
+spec:
+  sources:
+    - apiGroup: ""
+      kind: Namespace
+    - apiGroup: ""
+      kind: Pod
+  circuits:
+    - name: pod-team-observer
+      inputs: [Pod]
+      outputs: [PodTeamObserved]
+      pipeline:
+        - "@select":
+            "@and":
+              - "@exists": $.metadata.labels.team
+              - "@exists": '$["metadata"]["annotations"]["team-label.example.com/managed"]'
+        - "@project":
+            metadata:
+              name: $.metadata.name
+              namespace: $.metadata.namespace
+              labels:
+                team: $.metadata.labels.team
+              annotations:
+                "team-label.example.com/managed": '$["metadata"]["annotations"]["team-label.example.com/managed"]'
+      transforms:
+        - name: Incrementalizer
+
+    - name: team-label-controller
+      inputs: [Namespace, Pod, PodTeamObserved]
+      outputs: [PodTeam]
+      pipeline:
+        - - "@inputs": [Namespace, Pod]
+          - "@join":
+              - "@exists": $.Namespace.metadata.labels.team
+              - index:
+                  Namespace: $.metadata.name
+                  Pod: $.metadata.namespace
+          - "@project":
+              metadata:
+                name: $.Pod.metadata.name
+                namespace: $.Pod.metadata.namespace
+                labels:
+                  team: $.Namespace.metadata.labels.team
+                annotations:
+                  "team-label.example.com/managed": "true"
+          - "@output": PodTeam
+      transforms:
+        - name: Reconciler
+          pairs: [[PodTeamObserved, PodTeam]]
+        - name: Incrementalizer
+  targets:
+    - apiGroup: ""
+      kind: Pod
+      type: Patcher
+      as: PodTeam

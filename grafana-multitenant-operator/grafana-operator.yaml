@@ -1,0 +1,108 @@
+apiVersion: dcontroller.io/v1alpha1
+kind: Operator
+metadata:
+  name: grafana-multitenant-operator
+spec:
+  sources:
+    - apiGroup: grafana.k8spin.cloud
+      version: v1
+      kind: Organization
+    - apiGroup: grafana.k8spin.cloud
+      version: v1
+      kind: User
+    - apiGroup: grafana.k8spin.cloud
+      version: v1
+      kind: Dashboard
+    - apiGroup: grafana.k8spin.cloud
+      version: v1
+      kind: Datasource
+
+  circuits:
+    - name: organizations
+      inputs: [Organization]
+      outputs: [GrafanaOrg]
+      pipeline:
+        - "@project":
+            name: $.metadata.name
+      transforms:
+        - name: Distincter
+        - name: Incrementalizer
+
+    - name: users
+      inputs: [User]
+      outputs: [GrafanaUser]
+      pipeline:
+        - "@project":
+            login: $.metadata.name
+            email: $.spec.email
+      transforms:
+        - name: Distincter
+        - name: Incrementalizer
+
+    - name: members
+      inputs: [User, Organization]
+      outputs: [GrafanaMember]
+      pipeline:
+        - "@join":
+            "@in":
+              - $.Organization.metadata.name
+              - "@definedOr": [$.User.spec.organizations, []]
+        - "@project":
+            org: $.Organization.metadata.name
+            login: $.User.metadata.name
+      transforms:
+        - name: Distincter
+        - name: Incrementalizer
+
+    - name: datasources
+      inputs: [Organization, Datasource]
+      outputs: [GrafanaDatasource]
+      pipeline:
+        - - "@inputs": [Organization]
+          - "@unwind": $.spec.datasources
+          - "@project":
+              org: $.metadata.name
+              name: $.spec.datasources.name
+              data: $.spec.datasources.data
+          - "@output": GrafanaDatasource
+        - - "@inputs": [Organization, Datasource]
+          - "@join":
+              "@in":
+                - $.Organization.metadata.name
+                - "@definedOr": [$.Datasource.spec.organizations, []]
+          - "@project":
+              org: $.Organization.metadata.name
+              name: $.Datasource.spec.datasource.name
+              data: $.Datasource.spec.datasource.data
+          - "@output": GrafanaDatasource
+      transforms:
+        - name: Distincter
+        - name: Incrementalizer
+
+    - name: dashboards
+      inputs: [Organization, Dashboard]
+      outputs: [GrafanaDashboard]
+      pipeline:
+        - - "@inputs": [Organization]
+          - "@unwind": $.spec.dashboards
+          - "@project":
+              org: $.metadata.name
+              uid: $.spec.dashboards.name
+              title: $.spec.dashboards.name
+              data: $.spec.dashboards.data
+          - "@output": GrafanaDashboard
+        - - "@inputs": [Organization, Dashboard]
+          - "@join":
+              "@in":
+                - $.Organization.metadata.name
+                - "@definedOr": [$.Dashboard.spec.organizations, []]
+          - "@project":
+              org: $.Organization.metadata.name
+              uid: $.Dashboard.spec.dashboard.name
+              title:
+                "@definedOr": [$.Dashboard.spec.dashboard.title, $.Dashboard.spec.dashboard.name]
+              data: $.Dashboard.spec.dashboard.data
+          - "@output": GrafanaDashboard
+      transforms:
+        - name: Distincter
+        - name: Incrementalizer
